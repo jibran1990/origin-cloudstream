@@ -97,12 +97,7 @@ jobs:
       - name: Build APKs (arm64, armv7, universal)
         run: |
           set -euo pipefail
-          for i in 1 2 3; do
-            BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/android/build-apk.sh --clean && exit 0
-            echo "::warning::APK build failed (attempt $i of 3)"
-            sleep $((i * 30))
-          done
-          exit 1
+          BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/android/build-apk.sh --clean
 
       - name: Collect APKs
         run: |

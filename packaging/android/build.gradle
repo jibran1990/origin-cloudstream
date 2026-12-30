@@ -1,3 +1,5 @@
 plugins {
     id 'com.android.application' version '9.5.3' apply false
+    // Align AGP 9 built-in Kotlin compiler with CloudStream library:v4.9.1 (Kotlin 2.4.0 metadata)
+    id 'org.jetbrains.kotlin.jvm' version '2.4.0' apply false
 }
