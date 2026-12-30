@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       with_p2p_engine:
-        description: "Include Rust P2P torrent engine (slower build)"
+        description: "Include P2P torrent engine (libtorrent/nuvio-engine)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -24,6 +24,7 @@ jobs:
     env:
       NDK: /usr/local/lib/android/sdk/ndk/30.0.16248370
       ABIS: arm64-v8a armeabi-v7a
+      ENGINE_JOBS: 4
     steps:
       - uses: actions/checkout@v4
 
@@ -85,14 +86,22 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('packaging/android/**/*.gradle', 'packaging/android/gradle.properties') }}
 
+      - uses: actions/cache@v4
+        if: github.event_name == 'push' || inputs.with_p2p_engine == true
+        with:
+          path: |
+            ~/abuild/engine
+          key: aengine-${{ runner.os }}-${{ hashFiles('tools/build-engine.sh', 'tools/engine/**') }}
+
       - name: Build native libraries (SDL2, mbedTLS, curl)
         run: bash tools/android/build-deps.sh
 
-      - name: Build P2P engine (optional)
-        if: inputs.with_p2p_engine == true
+      - name: Build P2P engine (libtorrent / nuvio-engine)
+        if: github.event_name == 'push' || inputs.with_p2p_engine == true
         run: |
-          bash tools/build-engine.sh android-arm64-v8a
-          bash tools/build-engine.sh android-armeabi-v7a
+          [ -f "$HOME/abuild/engine/arm64-v8a/libsbengine.so" ] || bash tools/build-engine.sh android-arm64-v8a
+          [ -f "$HOME/abuild/engine/armeabi-v7a/libsbengine.so" ] || bash tools/build-engine.sh android-armeabi-v7a
+          ls -lh "$HOME/abuild/engine/"*/libsbengine.so
 
       - name: Build APKs (arm64, armv7, universal)
         run: |
