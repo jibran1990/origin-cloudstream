@@ -86,6 +86,7 @@ public class MainActivity extends SDLActivity {
         box = new Box(this);
         SbPlayer.attach(this, box);            // the video frame and the subtitle view, under SDL's layout
         SbSession.init();
+        tv.stremioorigin.app.cloudstream.CloudStreamBridge.init(this);
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
         SbEdit.install(this);                  // SDL's hidden text field, told each field's kind (uiKeyboardKind)
@@ -428,10 +429,26 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self;
         return a != null && touch && SbDownloads.update(a, progress, visible);
     }
+    // ---- Built-in CloudStream (.cs3) extensions bridge (called from bridge_android.c) ----
+    public static int uiCloudStreamPort() {
+        return tv.stremioorigin.app.cloudstream.CloudStreamBridge.port();
+    }
+    public static void uiCloudStreamOpen() {
+        MainActivity a = self;
+        if (a == null) return;
+        a.runOnUiThread(() -> tv.stremioorigin.app.cloudstream.CloudStreamBridge.openUi(a));
+    }
+    public static boolean uiCloudStreamTakeDirty() {
+        return tv.stremioorigin.app.cloudstream.CloudStreamBridge.takeDirty();
+    }
+    public static String uiCloudStreamSummary() {
+        return tv.stremioorigin.app.cloudstream.CloudStreamBridge.summary();
+    }
     /* SDL's onDestroy waits for the C main() to return (its store is saved by then) but leaves the process alive, and
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its
        first frame, issue #1). So the process ends here, and every launch starts a fresh one. */
     @Override protected void onDestroy() {
+        tv.stremioorigin.app.cloudstream.CloudStreamBridge.stop();
         SbSession.release();
         SbPlayer.release();
         super.onDestroy();

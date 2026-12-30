@@ -34,6 +34,7 @@
 #include "core/recs.h"
 #include "core/anilist.h"
 #include "core/anime_addon.h"
+#include "core/cloudstream_addon.h"
 #include "core/sync.h"
 #include "core/update.h"
 #include "screens/btrailer.h"
@@ -2975,6 +2976,7 @@ void app_init(void) {
   recs_set_no_anime(app_anime_on()); /* (the stored choice; a change of it rebuilds the pages, none: nothing) */
   if (app_anime_on())
     anime_addon_set(1); /* the Anime Kitsu addon, kept on this device: its manifest from the disk (7 days) or the net */
+  cloudstream_addon_start();
   btr_init();
   castlink_start();
 }
@@ -3082,6 +3084,7 @@ static void tick_regular_overlays(float dt) {
     board_col_tick();
   }
   btr_tick(dt);
+  cloudstream_addon_tick();
   welcome_tick();
   lift_tick(dt);
   tabs_warm_tick();

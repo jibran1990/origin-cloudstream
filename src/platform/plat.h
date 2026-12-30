@@ -171,6 +171,11 @@ int plat_open_url(const char *url);
    is done, with where it stopped and the length in seconds (-1 each when it did not say), ended 1 when it played out */
 int plat_play_external(const char *url, const char *title, double startSec);
 int plat_external_done(double *posSec, double *durSec, int *ended);
+/* Built-in CloudStream (.cs3) extension runtime and local Stremio bridge */
+int plat_cloudstream_port(void);
+void plat_cloudstream_open(void);
+int plat_cloudstream_take_dirty(void);
+void plat_cloudstream_summary(char *out, int cap);
 #endif
 #if SB_PIP_APP
 /* Picture in Picture (SB_PIP_APP in target.h; Android phones and tablets): the film goes on in a small window over the

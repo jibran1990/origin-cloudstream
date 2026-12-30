@@ -513,3 +513,73 @@ void plat_shortcuts(const char *list) {
   if (c)
     (*e)->DeleteLocalRef(e, c);
 }
+
+/* ---- Built-in CloudStream (.cs3) extensions bridge ---- */
+static jmethodID mCsPort, mCsOpen, mCsDirty, mCsSummary;
+static int cs_ready(JNIEnv *e) {
+  if (!act_ready(e))
+    return 0;
+  if (mCsPort && mCsOpen && mCsDirty && mCsSummary)
+    return 1;
+  mCsPort = (*e)->GetStaticMethodID(e, act, "uiCloudStreamPort", "()I");
+  mCsOpen = (*e)->GetStaticMethodID(e, act, "uiCloudStreamOpen", "()V");
+  mCsDirty = (*e)->GetStaticMethodID(e, act, "uiCloudStreamTakeDirty", "()Z");
+  mCsSummary = (*e)->GetStaticMethodID(e, act, "uiCloudStreamSummary", "()Ljava/lang/String;");
+  if (!mCsPort || !mCsOpen || !mCsDirty || !mCsSummary) {
+    (*e)->ExceptionClear(e);
+    mCsPort = mCsOpen = mCsDirty = mCsSummary = NULL;
+    return 0;
+  }
+  return 1;
+}
+int plat_cloudstream_port(void) {
+  JNIEnv *e = env();
+  if (!cs_ready(e))
+    return 0;
+  jint p = (*e)->CallStaticIntMethod(e, act, mCsPort);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  return (int)p;
+}
+void plat_cloudstream_open(void) {
+  JNIEnv *e = env();
+  if (!cs_ready(e))
+    return;
+  (*e)->CallStaticVoidMethod(e, act, mCsOpen);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+}
+int plat_cloudstream_take_dirty(void) {
+  JNIEnv *e = env();
+  if (!cs_ready(e))
+    return 0;
+  jboolean d = (*e)->CallStaticBooleanMethod(e, act, mCsDirty);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  return d != 0;
+}
+void plat_cloudstream_summary(char *out, int cap) {
+  if (cap <= 0)
+    return;
+  out[0] = 0;
+  JNIEnv *e = env();
+  if (!cs_ready(e))
+    return;
+  jstring js = (jstring)(*e)->CallStaticObjectMethod(e, act, mCsSummary);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    return;
+  }
+  if (js) {
+    const char *s = (*e)->GetStringUTFChars(e, js, NULL);
+    if (s) {
+      snprintf(out, (size_t)cap, "%s", s);
+      (*e)->ReleaseStringUTFChars(e, js, s);
+    }
+    (*e)->DeleteLocalRef(e, js);
+  }
+}

@@ -1,0 +1,117 @@
+name: Build Android APK (Origin + CloudStream)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      with_p2p_engine:
+        description: "Include Rust P2P torrent engine (slower build)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-cs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NDK: /usr/local/lib/android/sdk/ndk/30.0.16248370
+      ABIS: arm64-v8a armeabi-v7a
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends cmake ninja-build unzip python3-pil
+          /usr/bin/python3 -c "import PIL"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Install Android NDK 30, build-tools 37, platform android-37.2
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "build-tools;37.0.0" "platforms;android-37.2" > /dev/null
+
+      - name: Setup app keys and signing key
+        env:
+          KEYS_ENV: ${{ secrets.KEYS_ENV || '' }}
+          ANDROID_JKS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 || '' }}
+          ANDROID_JKS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/origin-build/keys"
+          if [ -n "$KEYS_ENV" ]; then
+            printf '%s\n' "$KEYS_ENV" | tr -d '\r' > "$HOME/origin-build/keys.env"
+          else
+            printf 'NUVIO_SUPABASE_URL=https://dry-run.invalid\nNUVIO_SUPABASE_ANON_KEY=dry-run\n' > "$HOME/origin-build/keys.env"
+          fi
+          KS="$HOME/origin-build/keys/android-release.jks"
+          KP="$HOME/origin-build/keys/android-release.pass"
+          if [ -n "$ANDROID_JKS_B64" ] && [ -n "$ANDROID_JKS_PASS" ]; then
+            printf '%s' "$ANDROID_JKS_B64" | tr -d '\r\n ' | base64 -d > "$KS"
+            printf '%s' "$ANDROID_JKS_PASS" | tr -d '\r\n' > "$KP"
+            echo "Using repository signing keystore"
+          else
+            head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$KP"
+            chmod 600 "$KP"
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias stremioorigin \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass "$(cat "$KP")" -keypass "$(cat "$KP")" \
+              -dname "CN=Origin CloudStream" > /dev/null 2>&1
+            echo "Generated temporary signing keystore"
+          fi
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/abuild
+          key: abuild-${{ runner.os }}-${{ hashFiles('tools/native-versions.sh', 'tools/android/build-deps.sh') }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('packaging/android/**/*.gradle', 'packaging/android/gradle.properties') }}
+
+      - name: Build native libraries (SDL2, mbedTLS, curl)
+        run: bash tools/android/build-deps.sh
+
+      - name: Build P2P engine (optional)
+        if: inputs.with_p2p_engine == true
+        run: |
+          bash tools/build-engine.sh android-arm64-v8a
+          bash tools/build-engine.sh android-armeabi-v7a
+
+      - name: Build APKs (arm64, armv7, universal)
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/android/build-apk.sh --clean && exit 0
+            echo "::warning::APK build failed (attempt $i of 3)"
+            sleep $((i * 30))
+          done
+          exit 1
+
+      - name: Collect APKs
+        run: |
+          mkdir -p "$RUNNER_TEMP/apks"
+          cp "$RUNNER_TEMP/obuild/android/apk/"*.apk "$RUNNER_TEMP/apks/"
+          ls -lh "$RUNNER_TEMP/apks/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: origin-cloudstream-android-apks
+          path: ${{ runner.temp }}/apks/*.apk
+          if-no-files-found: error

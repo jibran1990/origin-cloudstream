@@ -508,7 +508,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
    had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
    static memory: the sync row, whose details go first and a switch for each of the ADDONS_MAX addons an account can
    hold */
-#define MAX_ADDON_ROWS (ADDONS_MAX + 2)
+#define MAX_ADDON_ROWS (ADDONS_MAX + 3)
 /* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
    list is the addons', so no other category can reach the cap */
 #define MAXROWS MAX_ADDON_ROWS
@@ -912,6 +912,15 @@ static int addon_opts(void) {
   const cJSON *a;
   set_act(&addonS[n++], "__sync", "Sync addons now",
           "Fetch your addon list from your account"); /* (either service's) */
+#ifdef __ANDROID__
+  {
+    static char csSub[160];
+    plat_cloudstream_summary(csSub, (int)sizeof csSub);
+    if (!csSub[0])
+      snprintf(csSub, sizeof csSub, "Manage CloudStream repos and .cs3 extensions");
+    set_act(&addonS[n++], "__cloudstream", "CloudStream Extensions", csSub);
+  }
+#endif
   if (sb_meta_choice())
     set_s(
         &addonS[n++], "addonMeta", "Details from my addons first",
@@ -4165,6 +4174,10 @@ static int key(int k) {
         acct_add();
       else if (!strcmp(op->k, "__sync"))
         sync_now();
+#ifdef __ANDROID__
+      else if (!strcmp(op->k, "__cloudstream"))
+        plat_cloudstream_open();
+#endif
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
       else if (!strcmp(op->k, "__kids"))

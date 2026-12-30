@@ -71,5 +71,12 @@
         </activity>
         <!-- the buttons of the Picture in Picture window (SbPip) -->
         <receiver android:name=".SbPip$Buttons" android:exported="false" />
+        <!-- Built-in CloudStream (.cs3) extensions manager (supports TV D-pad & phone touch) -->
+        <activity
+            android:name=".cloudstream.CloudStreamActivity"
+            android:exported="false"
+            android:screenOrientation="unspecified"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

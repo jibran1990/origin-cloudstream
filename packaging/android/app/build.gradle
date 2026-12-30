@@ -44,12 +44,29 @@ android {
     }
     buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    packaging { jniLibs {
-        useLegacyPackaging = true   // extracted to nativeLibraryDir: the engine is opened by path
-        // only the CPU types built here: the FFmpeg decoder brings x86 ones, and a universal APK with an x86 folder holding
-        // only that library would leave an x86 device without the app's own
-        excludes += (['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'] - abis).collect { "lib/$it/**".toString() }
-    } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true   // extracted to nativeLibraryDir: the engine is opened by path
+            // only the CPU types built here: the FFmpeg decoder brings x86 ones, and a universal APK with an x86 folder holding
+            // only that library would leave an x86 device without the app's own
+            excludes += (['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'] - abis).collect { "lib/$it/**".toString() }
+        }
+        resources {
+            excludes += [
+                'META-INF/DEPENDENCIES',
+                'META-INF/LICENSE',
+                'META-INF/LICENSE.txt',
+                'META-INF/license.txt',
+                'META-INF/NOTICE',
+                'META-INF/NOTICE.txt',
+                'META-INF/notice.txt',
+                'META-INF/INDEX.LIST',
+                'META-INF/AL2.0',
+                'META-INF/LGPL2.1',
+                'META-INF/*.kotlin_module',
+            ]
+        }
+    }
     sourceSets { main { java.srcDirs += ['build/sdl-java'] } }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
@@ -69,4 +86,7 @@ dependencies {
     implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1'
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'androidx.annotation:annotation-experimental:1.4.1'
+    // Built-in CloudStream (.cs3) extension API runtime (GPL-3.0, recloudstream/cloudstream)
+    implementation 'com.github.recloudstream.cloudstream:library:v4.9.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
 }

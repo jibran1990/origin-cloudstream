@@ -14,6 +14,7 @@
 #include "core/i18n.h"
 #include "core/addons.h"
 #include "core/anime_addon.h"
+#include "core/cloudstream_addon.h"
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
@@ -269,9 +270,9 @@ cJSON *sb_addons_account(void) {
   cJSON *a = store_node("addons");
   return cJSON_IsArray(a) ? a : NULL;
 }
-/* the account's addons, and (Anime tab on) the Anime Kitsu addon after them: kept on this device only */
+/* the account's addons, plus local device-only addons (Anime Kitsu, CloudStream bridge) after them */
 cJSON *sb_addons(void) {
-  return anime_addons_merge(sb_addons_account());
+  return cloudstream_addons_merge(anime_addons_merge(sb_addons_account()));
 }
 /* an addon can be switched off on this TV only (Settings > Addons): a local choice, never synced back to the
    account. Off, it gives no rows, metadata or streams here */
@@ -280,7 +281,7 @@ void sb_addon_key(const cJSON *a, char *out, size_t cap) {
   copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", ""));
 }
 int sb_addon_on(const cJSON *a) {
-  if (anime_addon_is_local(a))
+  if (anime_addon_is_local(a) || cloudstream_addon_is_local(a))
     return 1;
   char k[300], sk[320];
   sb_addon_key(a, k, sizeof k);
