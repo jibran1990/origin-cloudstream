@@ -22,5 +22,7 @@
 -dontwarn org.openjsse.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.management.**
+-dontwarn java.beans.**
+-dontwarn org.jspecify.annotations.**
 # Names stay readable in crash reports from logcat.
 -dontobfuscate
