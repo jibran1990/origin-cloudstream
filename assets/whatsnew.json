@@ -1,0 +1,31 @@
+{
+  "version": "3.3.14",
+  "items": [
+    {
+      "icon": "g_bolt",
+      "title": "Your addons, your order",
+      "text": "Settings > Autoplay > Addon priority sets which addon goes first. Put it on top in Advanced ranking to use it."
+    },
+    {
+      "icon": "wn_cast",
+      "title": "Your own Live TV",
+      "text": "Add an M3U link or an Xtream login in Settings > Keys. Live TV is now a channel list, with a programme guide."
+    },
+    {
+      "icon": "wn_people",
+      "title": "Kids mode",
+      "text": "Only films and series up to the age you choose, and a parent PIN to leave. Start it in Settings > Account."
+    },
+    {
+      "icon": "wn_subs",
+      "title": "Subtitles that keep up",
+      "text": "Subtitles stored in the video recover by themselves when loading stalls. Settings > Subtitles has more fonts."
+    }
+  ],
+  "support": {
+    "title": "Thank you",
+    "message": "Thank you!",
+    "url": "https://ko-fi.com/blueee123",
+    "github": "https://github.com/betterstremio/origin"
+  }
+}

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- a TV launcher's own row of films to go on with (SbWatchNext) -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!-- the old app (tv.stremioorigin.app, 2.1.12) serves its settings and sign-ins through its ExportProvider
+         (authority tv.stremioorigin.app.export: never declare it here, the install would fail); only our own key holds
+         this permission, declared by both apps -->
+    <permission android:name="tv.stremioorigin.app.permission.EXPORT" android:protectionLevel="signature" />
+    <uses-permission android:name="tv.stremioorigin.app.permission.EXPORT" />
+    <!-- (Android 11+ hides other packages: the first run reads the old app and offers to remove it) -->
+    <!-- (... and the video players Settings > Playback > Player can hand a stream to: MainActivity.uiPlayExternal) -->
+    <queries>
+        <package android:name="tv.stremioorigin.app" />
+        <provider android:authorities="android.media.tv" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="http" android:mimeType="video/*" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" android:mimeType="video/*" /></intent>
+    </queries>
+
+    <!-- one APK for TVs and phones: neither a remote nor a touch screen is required -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+
+    <application
+        android:label="Origin"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="true"
+        android:extractNativeLibs="true"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <service android:name=".SbDownloads$TransferJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".SbDownloads$LegacyService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="unspecified"
+            android:supportsPictureInPicture="true"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale|fontWeightAdjustment|colorMode|mcc|mnc|touchscreen">
+            <!-- no preferMinimalPostProcessing: it asks an HDMI TV for its game mode (ALLM), which also covered every film -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- origin://detail/<type>/<id>[/<video id>]: a title's page (MainActivity.takeLink) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="origin" />
+            </intent-filter>
+        </activity>
+        <!-- the buttons of the Picture in Picture window (SbPip) -->
+        <receiver android:name=".SbPip$Buttons" android:exported="false" />
+    </application>
+</manifest>

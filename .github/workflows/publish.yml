@@ -1,0 +1,88 @@
+# The website's webOS listing, update files and download links (tools/ci/site-feed.sh) for a draft the maintainer
+# publishes by hand ("Stop at a draft" in release.yml): a normal release pushes them itself, in its publish job.
+# Releases published from a PC with tools/release.sh publish push these files themselves too.
+# Publishing a draft by hand dispatches this workflow on main, where the release environment can approve the push.
+# It can also be run again by hand for a version (Actions > Publish > Run workflow).
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "X.Y.Z of a published release"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: >-
+      github.event_name == 'release' && github.event.release.author.login == 'github-actions[bot]' &&
+      !github.event.release.prerelease && !github.event.release.draft
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch publish from main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF" == "refs/tags/$TAG" ]] ||
+            { echo "::error::invalid release tag"; exit 1; }
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="${TAG#v}"
+
+  review:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate publish request
+        env:
+          V: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::publish runs from main"; exit 1; }
+          V="${V#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+          state="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq '"\(.draft) \(.prerelease)"')"
+          [ "$state" = "false false" ] || { echo "::error::v$V must be a published stable release"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build path review
+        env:
+          V: ${{ inputs.version }}
+        run: python3 tools/ci/release-summary.py "v${V#v}"
+      - name: Verify release environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/check-release-environment.py
+
+  feed:
+    needs: review
+    environment: release
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: site-feed
+      cancel-in-progress: false
+    env:
+      V: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: betterstremio/betterstremio.github.io
+          ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
+          path: site
+      - name: Website listings
+        run: bash tools/ci/site-feed.sh "$V" site

@@ -1,0 +1,496 @@
+/* The Nuvio merge, alone: tests/nuvio/run.sh builds this under AddressSanitizer with nuvio_merge.c and cJSON. */
+#include "core/epid.h"
+#include "core/nuvio_merge.h"
+#include "core/json.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails, checks;
+#define CHECK(c, what)                               \
+  do {                                               \
+    checks++;                                        \
+    if (!(c)) {                                      \
+      fails++;                                       \
+      printf("FAIL %s (line %d)\n", what, __LINE__); \
+    }                                                \
+  } while (0)
+
+#define NOW 1800000000000.0
+#define LAST 1790000000000.0
+static cJSON *J(const char *s) {
+  cJSON *j = cJSON_Parse(s);
+  if (!j) {
+    printf("bad json: %s\n", s);
+    exit(2);
+  }
+  return j;
+}
+static cJSON *item(const char *id, const char *type, int removed, const char *mtime, const char *lastW, double off,
+                   double dur, const char *vid) {
+  char b[900];
+  snprintf(
+      b, sizeof b,
+      "{\"_id\":\"%s\",\"name\":\"N %s\",\"type\":\"%s\",\"poster\":\"\",\"background\":\"\",\"removed\":%s,\"temp\":false,\"_ctime\":\"2026-01-01T00:00:00.000Z\",\"_mtime\":\"%s\",\"state\":{\"lastWatched\":\"%s\",\"timeOffset\":%.0f,\"duration\":%.0f,\"timesWatched\":0,\"video_id\":\"%s\",\"watched\":\"\"}}",
+      id, id, type, removed ? "true" : "false", mtime, lastW, off, dur, vid);
+  return J(b);
+}
+#define OLD "2026-01-01T00:00:00.000Z" /* before LAST */
+#define NEW "2027-01-01T00:00:00.000Z" /* after LAST, before NOW */
+static NmIn base(cJSON *lib, cJSON *rl, cJSON *rp, cJSON *rw) {
+  NmIn in;
+  memset(&in, 0, sizeof in);
+  in.lib = lib;
+  in.rLib = rl;
+  in.rProg = rp;
+  in.rWat = rw;
+  in.last = LAST;
+  in.now = NOW;
+  in.profile = 2;
+  in.client = "c1";
+  return in;
+}
+static int has_changed(const NmOut *o, const char *id) {
+  for (int i = 0; i < o->nChanged; i++)
+    if (!strcmp(js_str(o->changed[i], "_id", ""), id))
+      return 1;
+  return 0;
+}
+static cJSON *obj_with(cJSON *a) {
+  cJSON *o = cJSON_CreateObject();
+  if (a)
+    cJSON_AddItemToObject(o, js_str(a, "_id", ""), a);
+  return o;
+}
+
+static void t_pull_new_title(void) {
+  cJSON *
+      lib = cJSON_CreateObject(),
+     *rl = J(
+         "[{\"content_id\":\"tt1\",\"content_type\":\"movie\",\"name\":\"One\",\"poster\":\"p\",\"added_at\":1700000000000}]"),
+     *rp = J("[]"), *rw = J("[]");
+  NmIn in = base(lib, rl, rp, rw);
+  NmOut o;
+  nm_merge(&in, &o);
+  cJSON *l = cJSON_GetObjectItem(lib, "tt1");
+  CHECK(l && !js_bool(l, "removed", 1), "a saved title comes down visible");
+  CHECK(has_changed(&o, "tt1"), "and is reported");
+  CHECK(!strcmp(js_str(l, "poster", ""), "p"), "with its poster");
+  CHECK(o.pushLib == NULL, "nothing to send back");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rl);
+  cJSON_Delete(rp);
+  cJSON_Delete(rw);
+}
+static void t_removed_here_stays(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 1, NEW, OLD, 0, 0, "")),
+        *rl = J("[{\"content_id\":\"tt1\",\"content_type\":\"movie\",\"name\":\"One\"}]"), *e = J("[]"),
+        *ids = J("[\"tt1\"]");
+  NmIn in = base(lib, rl, e, e);
+  in.prevIds = ids;
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "removed on the TV stays removed");
+  CHECK(!o.pushLib || !strstr(o.pushLib, "tt1"), "and the push drops it");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rl);
+  cJSON_Delete(e);
+  cJSON_Delete(ids);
+}
+static void t_unconfirmed_save(void) {
+  cJSON *lib = obj_with(item("tt1", "series", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut first, next;
+  nm_merge(&in, &first);
+  CHECK(first.pushLib && strstr(first.pushLib, "tt1"), "send the local addition");
+  in.prevIds = first.libIds; /* push failed or the next pull still has the old list */
+  nm_merge(&in, &next);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 1), "unconfirmed save stays saved");
+  CHECK(next.pushLib && strstr(next.pushLib, "tt1"), "retry the addition");
+  nm_out_free(&next);
+  nm_out_free(&first);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+static void t_remove_before_confirmation(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
+  cJSON *remote = J("[{\"content_id\":\"tt1\",\"content_type\":\"movie\"}]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut first, next;
+  nm_merge(&in, &first);
+  cJSON_ReplaceItemInObject(lib, "tt1", item("tt1", "movie", 1, NEW, OLD, 0, 0, ""));
+  in.prevIds = first.libIds;
+  in.prevLocalIds = first.libLocalIds;
+  in.rLib = remote;
+  nm_merge(&in, &next);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "remove before upload confirmation wins");
+  CHECK(next.pushLib && !next.nLib, "propagate local removal");
+  nm_out_free(&next);
+  nm_out_free(&first);
+  cJSON_Delete(remote);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+static void t_partial_pull(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *empty = J("[]"), *ids = J("[\"tt1\"]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut partial, full;
+  in.prevIds = ids;
+  in.libCapped = 1;
+  nm_merge(&in, &partial);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 1), "partial pull cannot remove");
+  in.prevIds = partial.libIds;
+  in.prevLocalIds = partial.libLocalIds;
+  in.libCapped = 0;
+  nm_merge(&in, &full);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "full pull remembers earlier confirmation");
+  nm_out_free(&full);
+  nm_out_free(&partial);
+  cJSON_Delete(ids);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+static void t_removed_on_phone(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *e = J("[]"), *ids = J("[\"tt1\"]");
+  NmIn in = base(lib, e, e, e);
+  in.prevIds = ids;
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "removed on the phone goes here too");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(ids);
+}
+static void t_shrink_refused(void) {
+  cJSON *lib = cJSON_CreateObject(), *rl = cJSON_CreateArray(), *e = J("[]"), *ids = cJSON_CreateArray();
+  for (int i = 0; i < 40; i++) {
+    char b[120];
+    snprintf(b, sizeof b, "{\"content_id\":\"tt%d\",\"content_type\":\"movie\",\"name\":\"x\"}", i);
+    cJSON_AddItemToArray(rl, J(b));
+    snprintf(b, sizeof b, "tt%d", i);
+    cJSON_AddItemToArray(ids, cJSON_CreateString(b));
+    cJSON_AddItemToObject(lib, b, item(b, "movie", i >= 5, NEW, OLD, 0, 0, ""));
+  }
+  NmIn in = base(lib, rl, e, e);
+  in.prevIds = ids;
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.refusedShrink && !o.pushLib, "a push that empties most of the list is not sent");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rl);
+  cJSON_Delete(e);
+  cJSON_Delete(ids);
+}
+static void t_capped_no_push(void) {
+  cJSON *lib = obj_with(item("tt9", "movie", 0, NEW, OLD, 0, 0, "")), *e = J("[]"), *ids = J("[\"tt9\"]");
+  NmIn in = base(lib, e, e, e);
+  in.prevIds = ids;
+  in.libCapped = 1;
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(!o.pushLib, "a partly fetched library is never pushed");
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt9"), "removed", 0), "nor anything inferred from it");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(ids);
+}
+static void t_progress_down(void) {
+  cJSON *
+      lib = cJSON_CreateObject(),
+     *e = J("[]"),
+     *rp = J(
+         "[{\"content_id\":\"tt5\",\"content_type\":\"series\",\"video_id\":\"tt5:1:2\",\"season\":1,\"episode\":2,\"position\":1000,\"duration\":90000,\"last_watched\":1795000000000,\"progress_key\":\"tt5_s1e2\"},{\"content_id\":\"tt5\",\"content_type\":\"series\",\"video_id\":\"tt5:1:1\",\"season\":1,\"episode\":1,\"position\":5,\"duration\":90000,\"last_watched\":1794000000000,\"progress_key\":\"tt5_s1e1\"}]");
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  const cJSON *s = js_obj(cJSON_GetObjectItem(lib, "tt5"), "state");
+  CHECK(s && !strcmp(js_str(s, "video_id", ""), "tt5:1:2"), "the newest row decides");
+  CHECK(js_num(s, "timeOffset", 0) == 1000, "at its position");
+  CHECK(!o.pushProg, "nothing changed here: nothing sent");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
+static void t_progress_up(void) {
+  cJSON *
+      lib = obj_with(item("tt6", "movie", 0, NEW, NEW, 7000, 120000, "tt6")),
+     *e = J("[]"),
+     *rp = J(
+         "[{\"content_id\":\"tt7\",\"content_type\":\"movie\",\"video_id\":\"tt7\",\"position_ms\":9,\"duration_ms\":100000,\"last_watched\":1,\"progress_key\":\"tt7\"}]");
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushProg && strstr(o.pushProg, "\"tt6\"") && strstr(o.pushProg, "\"tt7\""),
+        "the whole set goes back, ours included");
+  CHECK(o.pushProg && strstr(o.pushProg, "\"p_profile_id\":2") && strstr(o.pushProg, "\"p_origin_client_id\":\"c1\""),
+        "for this profile");
+  CHECK(o.pushProg && !strstr(o.pushProg, "position_ms"), "only Nuvio's fields");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
+/* an anime id has no season in it: its number is the title's ("kitsu:7442:5" was sent as season 7442) */
+static void t_progress_anime(void) {
+  long s = 0, n = 0;
+  CHECK(epid_read("tt123:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an IMDb episode");
+  CHECK(epid_read("tmdb:1399:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "a TMDB one");
+  CHECK(epid_read("some:show:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an addon's own");
+  CHECK(epid_read("kitsu:7442:5", &s, &n) == EPID_ANIME && s == 1 && n == 5, "Kitsu");
+  CHECK(epid_read("mal:21:1000", &s, &n) == EPID_ANIME && s == 1 && n == 1000, "MyAnimeList");
+  CHECK(!epid_read("kitsu:7442", &s, &n) && !epid_read("tt123", &s, &n) && !epid_read("", &s, &n) &&
+            !epid_read(NULL, &s, &n) && !epid_read("a:b:c", &s, &n) && !epid_read(":", &s, &n) &&
+            !epid_read("1:2", &s, &n) && !epid_read("x:1:", &s, &n) && !epid_read("x::2", &s, &n),
+        "no episode");
+  cJSON *lib = obj_with(item("kitsu:7442", "series", 0, NEW, NEW, 7000, 120000, "kitsu:7442:5")), *e = J("[]"),
+        *rp = J(
+            "[{\"content_id\":\"kitsu:7442\",\"content_type\":\"series\",\"video_id\":\"kitsu:7442:5\",\"season\":7442,"
+            "\"episode\":5,\"position\":9,\"duration\":100000,\"last_watched\":1,\"progress_key\":"
+            "\"kitsu:7442_s7442e5\"}]");
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushProg && strstr(o.pushProg, "\"kitsu:7442_s1e5\"") && strstr(o.pushProg, "\"season\":1,"),
+        "sent as season 1");
+  CHECK(o.pushProg && !strstr(o.pushProg, "s7442e5") && o.delProg && strstr(o.delProg, "kitsu:7442_s7442e5"),
+        "the row an older version sent goes");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
+static void t_progress_finished(void) {
+  cJSON *
+      lib = obj_with(item("tt6", "movie", 0, NEW, NEW, 0, 120000, "tt6")),
+     *e = J("[]"),
+     *rp = J(
+         "[{\"content_id\":\"tt6\",\"content_type\":\"movie\",\"video_id\":\"tt6\",\"position\":9,\"duration\":100000,\"last_watched\":1,\"progress_key\":\"tt6\"}]");
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.delProg && strstr(o.delProg, "tt6"), "a finished title's row is deleted");
+  CHECK(!o.pushProg, "and no empty list goes up");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
+static void t_watched(void) {
+  cJSON *
+      lib = obj_with(item("tt8", "series", 0, OLD, OLD, 0, 0, "")),
+     *e = J("[]"),
+     *rw = J(
+         "[{\"content_id\":\"tt8\",\"content_type\":\"series\",\"title\":\"E\",\"season\":1,\"episode\":3,\"watched_at\":1795000000000}]"),
+     *pw = J("[\"tt8|1|2\"]");
+  cJSON *s = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt8"), "state");
+  cJSON_AddItemToObject(s, "nvEps", J("[\"1:2\"]"));
+  NmIn in = base(lib, e, e, rw);
+  in.prevW = pw;
+  NmOut o;
+  nm_merge(&in, &o);
+  const cJSON *a = js_arr(s, "nvEps");
+  int has3 = 0, has2 = 0;
+  const cJSON *x;
+  cJSON_ArrayForEach(x, a) {
+    has3 |= !strcmp(x->valuestring, "1:3");
+    has2 |= !strcmp(x->valuestring, "1:2");
+  }
+  CHECK(has3, "an episode watched on the phone is watched here");
+  CHECK(!has2, "one unwatched on the phone is unwatched here");
+  CHECK(!o.pushW, "nothing new to send");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rw);
+  cJSON_Delete(pw);
+}
+static void t_watched_up(void) {
+  cJSON *lib = obj_with(item("tt3", "movie", 0, NEW, NEW, 0, 0, "")), *e = J("[]");
+  cJSON *s = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt3"), "state");
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  NmIn in = base(lib, e, e, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushW && strstr(o.pushW, "tt3"), "watched here goes up");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
+/* a watched push that was not taken: the keys kept list the title, the answer of the next sync does not. Read against
+   the sync that failed (nvLastSync moved) it is unwatched here; against the one before (nvLastSync kept, as nuvio.c
+   does after a failed push) it stays watched and goes up again */
+static void t_watched_push_failed(void) {
+  cJSON *lib = obj_with(item("tt4", "movie", 0, NEW, NEW, 0, 0, "")), *e = J("[]");
+  cJSON *s = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt4"), "state");
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  NmIn in = base(lib, e, e, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushW && strstr(o.pushW, "tt4"), "watched here goes up");
+  cJSON *kept = cJSON_Duplicate(o.wKeys, 1);
+  nm_out_free(&o);
+  in.prevW = kept;
+  in.last = NOW; /* the failed sync's start */
+  in.now = NOW + 60000;
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 1) == 0, "nvLastSync moved past a failed push: the title is unwatched here");
+  nm_out_free(&o);
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  in.last = LAST; /* kept where it was */
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 0) == 1 && o.pushW && strstr(o.pushW, "tt4"),
+        "nvLastSync kept: still watched here, and pushed again");
+  nm_out_free(&o);
+  cJSON_Delete(kept);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
+static void t_big(void) { /* linear: 20000 rows against a library of 20000 */
+  cJSON *lib = cJSON_CreateObject(), *rl = cJSON_CreateArray(), *e = J("[]");
+  for (int i = 0; i < 20000; i++) {
+    char b[160];
+    snprintf(b, sizeof b, "{\"content_id\":\"tt%d\",\"content_type\":\"movie\",\"name\":\"x\"}", i);
+    cJSON_AddItemToArray(rl, J(b));
+    snprintf(b, sizeof b, "tt%d", i);
+    cJSON_AddItemToObject(lib, b, item(b, "movie", 0, OLD, OLD, 0, 0, ""));
+  }
+  NmIn in = base(lib, rl, e, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(cJSON_GetArraySize(o.libIds) == 20000, "a big library merges whole");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rl);
+  cJSON_Delete(e);
+}
+static void t_absurd(void) { /* numbers and dates of any size: no overflow, no garbage out (run with UBSan) */
+  char iso[40];
+  nm_ms_iso(1e308, iso, sizeof iso);
+  CHECK(!strcmp(iso, "9999-12-31T23:59:59.000Z"), "a time far past year 9999 stops at its end");
+  nm_ms_iso(-1e308, iso, sizeof iso);
+  CHECK(!strcmp(iso, "0001-01-01T00:00:00.000Z"), "a time far before year 1 stops at its start");
+  nm_ms_iso(0.0 / 0.0, iso, sizeof iso);
+  CHECK(!strcmp(iso, "1970-01-01T00:00:00.000Z"), "NaN is the epoch");
+  nm_ms_iso(1790000000000.0, iso, sizeof iso);
+  CHECK(!strcmp(iso, "2026-09-21T14:13:20.000Z"), "a plain time is still a date");
+  nm_ms_iso(2147483648000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2038-01-19T03:14:08.000Z"), "output just beyond signed 32-bit seconds");
+  nm_ms_iso(-2147483649000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "1901-12-13T20:45:51.000Z"), "output just below signed 32-bit seconds");
+  cJSON *date = cJSON_CreateString("2038-01-19T03:14:08.000Z");
+  CHECK(nm_row_ms(date) == 2147483648000., "input just beyond signed 32-bit seconds");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2026-01-01T00:00:99999999999Z");
+  CHECK(nm_row_ms(date) == 0, "oversized timestamp fields are rejected");
+  cJSON_Delete(date);
+  /* the ends of the supported range, and the leap-day rules, without a time_t on the way (32-bit targets) */
+  date = cJSON_CreateString("9999-12-31T23:59:59Z");
+  CHECK(nm_row_ms(date) == 253402300799000., "the last second of year 9999 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("0001-01-01T00:00:00Z");
+  CHECK(nm_row_ms(date) == -62135596800000., "the first second of year 1 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2000-02-29T00:00:00Z");
+  CHECK(nm_row_ms(date) == 951782400000., "29 February 2000 exists");
+  cJSON_Delete(date);
+  const char *no_day[] = { "1900-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+                           "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "0000-01-01T00:00:00Z",
+                           "2026-01-01T25:00:00Z", "2026-01-01T00:60:00Z" };
+  for (size_t i = 0; i < sizeof no_day / sizeof no_day[0]; i++) {
+    date = cJSON_CreateString(no_day[i]);
+    CHECK(nm_row_ms(date) == 0, no_day[i]);
+    cJSON_Delete(date);
+  }
+  nm_ms_iso(253402300799000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "9999-12-31T23:59:59.000Z"), "the last second of year 9999 is written");
+  nm_ms_iso(-62135596800000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "0001-01-01T00:00:00.000Z"), "the first second of year 1 is written");
+  nm_ms_iso(951782400000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2000-02-29T00:00:00.000Z"), "29 February 2000 is written");
+  nm_ms_iso(1e308, iso, 8);
+  CHECK(strlen(iso) < 8, "a short buffer holds a whole string");
+  cJSON *y = cJSON_CreateString("99999999999999-01-01T00:00:00Z"),
+        *z = cJSON_CreateString("-2147483648-01-01T00:00:00Z");
+  CHECK(nm_row_ms(y) == 0 && nm_row_ms(z) == 0, "a year that does not fit an int is no date");
+  cJSON_Delete(y);
+  cJSON_Delete(z);
+  /* a row newer than this device, whose season, episode and position are enormous */
+  cJSON *
+      lib = cJSON_CreateObject(),
+     *e = J("[]"),
+     *rp = J(
+         "[{\"content_id\":\"tt9\",\"content_type\":\"series\",\"video_id\":\"\",\"season\":1e30,\"episode\":-1e30,\"position\":1e300,\"duration\":1e300,\"last_watched\":1e308,\"progress_key\":\"tt9_x\"},{\"content_id\":\"tt8\",\"content_type\":\"series\",\"season\":1e30,\"episode\":1e30,\"position\":5,\"duration\":90000}]"),
+     *rw = J("[{\"content_id\":\"tt7\",\"content_type\":\"series\",\"season\":1e30,\"episode\":-1e300}]");
+  NmIn in = base(lib, e, rp, rw);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(cJSON_GetObjectItem(lib, "tt9") != NULL, "the row with enormous numbers is merged");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rp);
+  cJSON_Delete(rw);
+  /* this device's own progress, with a position and an episode out of range, goes up clamped */
+  lib = obj_with(item("tt6", "series", 0, NEW, NEW, 1000, 90000, "tt6:99999999999999999999:-99999999999999999999"));
+  cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt6"), "state");
+  cJSON_ReplaceItemInObject(st, "timeOffset", cJSON_CreateNumber(1e300));
+  cJSON_ReplaceItemInObject(st, "duration", cJSON_CreateNumber(1e300));
+  in = base(lib, e, e, e);
+  nm_merge(&in, &o);
+  CHECK(o.pushProg && strstr(o.pushProg, "\"tt6\""), "own progress with enormous numbers is sent");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
+/* the pulled pages into rows: whole pages are all taken; one page that does not parse makes the pull unusable */
+static void t_pages(void) {
+  char *b[4] = { strdup("[{\"content_id\":\"tt1\"},{\"content_id\":\"tt2\"}]"), strdup("[{\"content_id\":\"tt3\"}]"),
+                 strdup("[]"), strdup("[{\"content_id\":\"tt1\",\"video_id\":\"tt1\"}]") };
+  int kind[4] = { 0, 0, 1, 2 };
+  cJSON *rows[3];
+  CHECK(nm_rows_from_pages(b, kind, 4, rows) == 1, "whole pages: usable");
+  CHECK(cJSON_GetArraySize(rows[0]) == 3 && cJSON_GetArraySize(rows[1]) == 0 && cJSON_GetArraySize(rows[2]) == 1,
+        "each page's rows under its kind, both library pages in one list");
+  CHECK(!b[0] && !b[1] && !b[2] && !b[3], "each body freed once read");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *c[3] = { strdup("[{\"content_id\":\"tt1\"}]"), strdup("[{\"content_id\":\"tt2\",\"na"),
+                 strdup("[{\"content_id\":\"tt3\"}]") };
+  int ck[3] = { 0, 0, 2 };
+  CHECK(nm_rows_from_pages(c, ck, 3, rows) == 0, "a page cut short: the pull is not to be merged");
+  CHECK(!c[0] && !c[1] && !c[2], "and every body is freed all the same");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *d[1] = { strdup("{\"message\":\"not a list\"}") };
+  int dk[1] = { 1 };
+  CHECK(nm_rows_from_pages(d, dk, 1, rows) == 0, "an object where a list was expected: not merged");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+}
+int main(void) {
+  t_pull_new_title();
+  t_removed_here_stays();
+  t_unconfirmed_save();
+  t_remove_before_confirmation();
+  t_partial_pull();
+  t_removed_on_phone();
+  t_shrink_refused();
+  t_capped_no_push();
+  t_progress_down();
+  t_progress_up();
+  t_progress_anime();
+  t_progress_finished();
+  t_watched();
+  t_watched_up();
+  t_watched_push_failed();
+  t_big();
+  t_absurd();
+  t_pages();
+  printf("%d checks, %d failed\n", checks, fails);
+  return fails != 0;
+}

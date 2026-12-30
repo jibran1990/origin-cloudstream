@@ -1,0 +1,13 @@
+{
+  "USB drive found: use it for P2P?": "Clé USB détectée : l’utiliser pour le P2P ?",
+  "Cache P2P on USB": "Cache P2P sur USB",
+  "No drive": "Aucune clé",
+  "Plug in a USB drive to keep P2P data on it": "Branchez une clé USB pour y garder les données P2P",
+  "USB drive": "Clé USB",
+  "{n} GB free": "{n} Go libres",
+  "Faster seeks and less memory used": "Avance rapide plus fluide et moins de mémoire utilisée",
+  "USB drive found": "Clé USB détectée",
+  "Set up": "Configurer",
+  "Restart the TV for USB": "Redémarrez la TV pour l’USB",
+  "Why": "Pourquoi"
+}

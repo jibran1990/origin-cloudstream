@@ -1,0 +1,12 @@
+# Release archives shared by Android, Windows, the Windows header check and Apple builds.
+# Keep versioned names so an incremental build never reuses a previous download.
+SDL_V=2.32.10
+SDL_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+MBED_V=3.6.8
+MBED_SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+CURL_V=8.24.0
+CURL_SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+ZLIB_V=1.4
+ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+OSSL_V=3.5.10
+OSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
